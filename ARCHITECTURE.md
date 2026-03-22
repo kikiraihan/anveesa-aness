@@ -1,5 +1,7 @@
 # Anveesa Aness — Architecture Diagrams
 
+> Agentic RAG: pgvector (chunk retrieval) + Cognee (graph memory + session management)
+
 ---
 
 ## 1. System Overview
@@ -24,6 +26,11 @@ graph TB
         GP["Generation Pipeline"]
     end
 
+    subgraph Memory["Memory Layer — Cognee"]
+        CG["Knowledge Graph\n─────────────\nEntity extraction\nRelationship mapping\nCross-doc reasoning"]
+        CS["Session Memory\n─────────────\nPer-conversation history\nAuto-summarized\nToken-bounded"]
+    end
+
     subgraph Models["Model Layer (configurable)"]
         EM["Embedding Model\n─────────────\ndefault: nomic-embed-text\nalt: text-embedding-3-small\nalt: text-embedding-004"]
         LLM1["Tier 1 LLM (Simple)\n─────────────\ndefault: gemma-3-12b\nalt: gemini-2.0-flash\nalt: gpt-4o-mini"]
@@ -35,6 +42,8 @@ graph TB
         PG[("PostgreSQL\n+ pgvector")]
         REDIS[("Redis\nCache + Queue")]
         FS["File System\n.md source files"]
+        KUZU[("Kuzu\nGraph DB\n(Cognee)")]
+        LANCE[("LanceDB\nVector\n(Cognee)")]
     end
 
     UI --> CHAT
@@ -44,25 +53,33 @@ graph TB
 
     CHAT --> RP
     CHAT --> GP
+    CHAT --> CS
     INGEST --> IP
     SEARCH --> RP
 
     IP --> EM
     IP --> PG
     IP --> REDIS
+    IP --> CG
 
     RP --> EM
     RP --> PG
+    RP --> CG
 
     GP --> LLM1
     GP --> LLM2
     GP --> LLM3
+
+    CG --> KUZU
+    CG --> LANCE
+    CS --> KUZU
 
     FS --> IP
 
     style Client fill:#e8f4f8,stroke:#4285f4
     style API fill:#f0f7f0,stroke:#34a853
     style Pipelines fill:#fff8e6,stroke:#fbbc04
+    style Memory fill:#e8f0fe,stroke:#4285f4,stroke-width:2px
     style Models fill:#fce8e6,stroke:#ea4335
     style Storage fill:#f3e8ff,stroke:#9c27b0
 ```
@@ -79,12 +96,16 @@ flowchart TD
         B["MD Parser\n• Extracts headings H1–H6\n• Identifies code blocks\n• Extracts tables\n• Reads frontmatter metadata"]
         B --> C["Semantic Chunker\n• Splits by heading hierarchy\n• Max 512 tokens per chunk\n• 64 token overlap\n• Code blocks kept intact\n• Tables kept intact"]
         C --> D["Hash Check\n• SHA256 per chunk\n• Skip if hash unchanged\n• Only embed new/changed chunks"]
-        D -->|"New / Changed"| E["Embedding Model\n nomic-embed-text (local)\nor text-embedding-3-small\nor text-embedding-004"]
+        D -->|"New / Changed"| E["Embedding Model\nnomic-embed-text (local)\nor text-embedding-3-small\nor text-embedding-004"]
         D -->|"Unchanged"| F["⏭ Skip"]
         E --> G["pgvector INSERT\n• Vector (768-dim)\n• Content text\n• Metadata JSON\n• source_file, section_path\n• token_count, content_hash"]
+        D -->|"New / Changed"| CGA["cognee.add(chunks, dataset=kb_id)\nFeed chunks to Cognee"]
+        CGA --> CGB["cognee.cognify()\n• Entity extraction\n• Relationship detection\n• Graph construction\n• Hierarchical summarization"]
+        CGB --> CGC["Kuzu Graph Store\n• Entity nodes\n• Relationship edges\n• Semantic embeddings (LanceDB)"]
     end
 
     G --> H["✅ Job Complete\nUpdate ingestion_jobs table"]
+    CGC --> H
     H --> I["🔔 Webhook (optional)\nNotify on completion"]
 
     subgraph Meta["Metadata stored per chunk"]
@@ -108,7 +129,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A["💬 User Query\n'How do I refresh an OAuth token?'"] --> B
+    A["💬 User Query\n'How do I refresh an OAuth token?'\n+ session_id (per conversation)"] --> B
 
     subgraph RP["Retrieval Pipeline"]
         B["Embed Query\n(same model as ingestion)"]
@@ -116,32 +137,46 @@ flowchart TD
         C --> D{"Similarity\nScore?"}
         D -->|"< 0.65"| E["❌ Return:\n'Not found in knowledge base'"]
         D -->|">= 0.65"| F["Cross-Encoder Re-ranker\nms-marco-MiniLM-L-6-v2\n(Tier 2 & 3 only)"]
-        F --> G["Context Assembler\n• Deduplicate overlapping chunks\n• Order by section path\n• Inject metadata tags"]
+        F --> G["pgvector Context\n• Deduplicate overlapping chunks\n• Order by section path\n• Inject metadata tags"]
+    end
+
+    subgraph CM["Cognee Memory Layer (Tier 2+ only)"]
+        CS["cognee.search(query, session_id\nGRAPH_COMPLETION)\n• Vector hint → graph traversal\n• Returns entity subgraph\n• Injects session history\n  (last N turns, auto-summarized)"]
+    end
+
+    subgraph MERGE["Context Merger"]
+        MG["Merge:\n• pgvector chunks (XML-tagged)\n• Cognee graph context\n• Cognee session history\nTotal context = relevant only\n→ Token-efficient"]
     end
 
     subgraph ROUTER["Query Complexity Router"]
         H{"Classify\nComplexity"}
-        H -->|"Simple\n< 15 tokens\nsingle chunk\nsimilarity > 0.88"| T1["Tier 1\ngemma-3-12b (free)\nor gemini-2.0-flash"]
-        H -->|"Moderate\n15–50 tokens\nmulti-chunk"| T2["Tier 2\ngemini-2.0-flash\nor claude-haiku-4-5"]
-        H -->|"Complex\n> 50 tokens\nlow similarity\nor synthesis keywords"| T3["Tier 3\nclaude-sonnet-4-6\nor gpt-4o"]
+        H -->|"Simple\n< 15 tokens\nsingle chunk\nsimilarity > 0.88"| T1["Tier 1\ngemma-3-12b (free)\nor gemini-2.0-flash\n(pgvector only, no Cognee)"]
+        H -->|"Moderate\n15–50 tokens\nmulti-chunk"| T2["Tier 2\ngemini-2.0-flash\nor claude-haiku-4-5\n(+ Cognee graph)"]
+        H -->|"Complex\n> 50 tokens\nlow similarity\nor synthesis keywords"| T3["Tier 3\nclaude-sonnet-4-6\nor gpt-4o\n(+ Cognee graph)"]
     end
 
     subgraph GP["Generation Pipeline"]
-        PB["Prompt Builder\n• System prompt\n• Retrieved context (XML-tagged)\n• Conversation history\n• User query"]
+        PB["Prompt Builder\n• System prompt\n• pgvector chunks (XML-tagged)\n• Cognee graph context\n• Cognee session history\n• User query"]
         LLM["Selected LLM\n(via LiteLLM)"]
         PB --> LLM
     end
 
     G --> H
-    G --> PB
+    G --> CS
+    CS --> MG
+    G --> MG
+    MG --> PB
 
     T1 --> LLM
     T2 --> LLM
     T3 --> LLM
 
-    LLM --> RESP["📤 Response\n• Answer text\n• Source citations\n• Model used + tier\n• Latency ms\n• Confidence score"]
+    LLM --> RESP["📤 Response\n• Answer text\n• Source citations (pgvector + graph)\n• Model used + tier\n• Latency ms\n• Confidence score"]
+    RESP --> SESS["Cognee auto-saves Q&A\nto session memory"]
 
     style RP fill:#e8f4f8,stroke:#4285f4
+    style CM fill:#e8f0fe,stroke:#4285f4,stroke-width:2px
+    style MERGE fill:#e8f0fe,stroke:#4285f4
     style ROUTER fill:#fce8e6,stroke:#ea4335
     style GP fill:#f0f7f0,stroke:#34a853
 ```
@@ -158,10 +193,11 @@ sequenceDiagram
     participant Embedder
     participant VectorDB as pgvector
     participant Reranker
+    participant Cognee as Cognee Memory
     participant Router as Complexity Router
     participant LLM as LiteLLM
 
-    User->>API: POST /kb/{id}/chat { query }
+    User->>API: POST /kb/{id}/chat { query, conversation_id? }
 
     API->>Cache: Check cached response for query hash
     alt Cache hit
@@ -183,13 +219,21 @@ sequenceDiagram
             alt Tier 2 or 3
                 API->>Reranker: rerank(query, chunks)
                 Reranker-->>API: reordered chunks
+
+                par Cognee graph search (parallel with rerank)
+                    API->>Cognee: search(query, session_id, GRAPH_COMPLETION)
+                    Cognee-->>API: graph_context + session_history (token-bounded)
+                end
             end
 
-            API->>LLM: generate(prompt, context, model=tier_model)
+            Note over API: Merge: pgvector chunks + graph_context + session_history
+
+            API->>LLM: generate(prompt, merged_context, model=tier_model)
             LLM-->>API: answer + usage
 
+            API->>Cognee: auto-save Q&A to session (session_id)
             API->>Cache: Store response (TTL: 1h)
-            API-->>User: { answer, sources, model, tier, latency_ms }
+            API-->>User: { answer, sources, graph_entities, model, tier, latency_ms }
         end
     end
 ```
@@ -257,7 +301,53 @@ erDiagram
 
 ---
 
-## 6. Model Selection Decision Tree
+## 6. Cognee Memory Architecture
+
+```mermaid
+flowchart TD
+    subgraph PERM["Permanent Memory (Knowledge Graph)"]
+        direction TB
+        CA["cognee.add(chunks, dataset=kb_id)\nFeed KB chunks to Cognee"]
+        CB["cognee.cognify()\n1. Classify document type\n2. Chunk semantically\n3. Extract entities (LLM)\n4. Detect relationships\n5. Build graph\n6. Generate summaries"]
+        CC[("Kuzu Graph\nEntity nodes + edges\nRelationship triplets\n(subject → relation → object)")]
+        CD[("LanceDB\nSemantic embeddings\nfor graph nodes")]
+        CA --> CB --> CC
+        CB --> CD
+    end
+
+    subgraph SESSION["Session Memory (Conversation History)"]
+        direction TB
+        SE["session_id = conversation_id\n(1 session per chat thread)"]
+        SF["cognee.search(query, session_id\nGRAPH_COMPLETION)"]
+        SG["Auto-inject last N Q&A turns\nAuto-summarize when limit hit\n→ token count stays bounded"]
+        SH["cognee auto-saves each\nQ&A turn to session\nafter response is sent"]
+        SE --> SF --> SG
+        SF --> SH
+    end
+
+    subgraph QUERY["At Query Time (Tier 2+)"]
+        QA["1. Vector hint: find relevant entity nodes"]
+        QB["2. Graph traversal: expand via edges"]
+        QC["3. Subgraph assembled: only relevant entities"]
+        QD["4. Session history prepended (summarized)"]
+        QA --> QB --> QC --> QD
+    end
+
+    PERM --> QUERY
+    SESSION --> QUERY
+
+    QUERY --> OUT["Merged context passed to prompt builder\n→ Token-efficient: no full history dump\n→ Relationship-aware: cross-doc entities\n→ Session-aware: conversation continuity"]
+
+    style PERM fill:#e8f0fe,stroke:#4285f4
+    style SESSION fill:#e6f4ea,stroke:#34a853
+    style QUERY fill:#fff8e6,stroke:#fbbc04
+```
+
+---
+
+## 7. Model Selection Decision Tree
+
+
 
 ```mermaid
 flowchart TD
@@ -276,7 +366,7 @@ flowchart TD
 
 ---
 
-## 7. Deployment Architecture
+## 8. Deployment Architecture
 
 ```mermaid
 graph TB
@@ -290,6 +380,12 @@ graph TB
         subgraph Data["Data Containers"]
             PG[("postgres + pgvector\n:5432")]
             REDIS[("redis\n:6379")]
+        end
+
+        subgraph CogneeData["Cognee Storage (embedded, no extra container)"]
+            KUZU[("Kuzu\nGraph DB\n(volume mount)")]
+            LANCE[("LanceDB\nVector store\n(volume mount)")]
+            SQLITE[("SQLite\nMetadata\n(volume mount)")]
         end
 
         subgraph Optional["Optional Local AI"]
@@ -310,13 +406,22 @@ graph TB
     API --> PG
     API --> REDIS
     API --> OLLAMA
+    API --> KUZU
+    API --> LANCE
+    API --> SQLITE
     WORKER --> PG
     WORKER --> REDIS
     WORKER --> OLLAMA
+    WORKER --> KUZU
+    WORKER --> LANCE
 
     API -.->|"Tier 3 queries"| ANTHROPIC
     API -.->|"Tier 2 queries"| GOOGLE
     API -.->|"alt fallback"| OPENAI
 
     FS["📁 .md files\n(volume mount)"] --> WORKER
+
+    style CogneeData fill:#e8f0fe,stroke:#4285f4,stroke-width:2px
 ```
+
+> **Note on Cognee scaling**: Default embedded stores (Kuzu + LanceDB + SQLite) require no additional containers and work for small-to-medium deployments. When KB size exceeds ~10M chunks or multi-instance deployment is needed, swap to Neo4j (graph) + Qdrant (vector) + PostgreSQL (metadata) via `config.yaml` — no code changes required.

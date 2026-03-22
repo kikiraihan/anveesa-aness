@@ -1,17 +1,27 @@
 # Anveesa Aness — Project Summary
 
 ## What is it?
-Open-source RAG-based chatbot framework/boilerplate. Converts Markdown files (API docs, rulebooks, internal wikis) into a queryable chat API. Self-hosted, model-agnostic, Docker-ready.
+Open-source **agentic RAG** framework/boilerplate. Converts Markdown files (API docs, rulebooks, internal wikis) into a queryable chat API with graph memory. Self-hosted, model-agnostic, Docker-ready.
+
+Unlike plain RAG, Anveesa Aness uses **Cognee** as a graph memory layer — extracting entities and relationships from the KB into a knowledge graph, and managing conversation history as session memory (not raw message stacks). This makes context retrieval token-efficient and enables cross-document reasoning.
 
 ## Core Flow
 ```
+Ingestion:
 .md files → parse → chunk → embed → pgvector
-user query → embed → similarity search → rerank → LLM → response + citations
+                          ↘ cognee.add() → cognee.cognify() → knowledge graph (Kuzu)
+
+Chat:
+user query → embed → pgvector similarity search → rerank (Tier 2+)
+                   ↘ cognee.search(GRAPH_COMPLETION, session_id)
+                         → graph context + session history (token-bounded)
+                   → merge contexts → complexity router → LLM → response + citations
 ```
 
 ## Tech Stack
 - **Backend**: Python 3.12 + FastAPI
 - **Vector DB**: PostgreSQL + pgvector
+- **Graph memory**: Cognee (entity graph + session memory — Kuzu + LanceDB + SQLite, embedded)
 - **LLM interface**: LiteLLM (unified API for all models)
 - **Job queue**: ARQ + Redis
 - **Config**: Pydantic Settings + YAML
@@ -36,8 +46,11 @@ Router saves ~60–80% LLM cost by avoiding Tier 3 for simple queries.
 - **Chunk size**: 512 tokens, 64 token overlap, code blocks never split
 - **Retrieval**: top-K=5, cosine similarity, min threshold 0.65 (below = "not in KB")
 - **Re-ranking**: cross-encoder (`ms-marco-MiniLM-L-6-v2`) for Tier 2+ only
-- **Multi-KB**: one instance serves multiple isolated knowledge bases
-- **Incremental ingestion**: hash-based, only re-embeds changed chunks
+- **Graph memory**: Cognee `GRAPH_COMPLETION` for Tier 2+ — entity graph + cross-doc reasoning
+- **Session memory**: Cognee session per conversation — auto-summarized, not raw message stack
+- **Token efficiency**: Cognee injects only the relevant graph subgraph, not full history
+- **Multi-KB**: one instance serves multiple isolated knowledge bases (Cognee namespaced per KB)
+- **Incremental ingestion**: hash-based, only re-embeds changed chunks + updates Cognee graph
 - **All models swappable** via `config.yaml` — no code changes needed
 
 ## Project Structure
@@ -45,14 +58,15 @@ Router saves ~60–80% LLM cost by avoiding Tier 3 for simple queries.
 anveesa-aness/
 ├── aness/
 │   ├── api/          # FastAPI routers (kb, chat, admin)
-│   ├── ingestion/    # parser, chunker, ARQ worker
+│   ├── ingestion/    # parser, chunker, ARQ worker (+ cognee.add/cognify)
 │   ├── retrieval/    # embedder, pgvector search, reranker
+│   ├── memory/       # Cognee layer: cognee_client.py, session_manager.py  ← NEW
 │   ├── generation/   # complexity router, prompt builder, LiteLLM wrapper
 │   ├── db/           # SQLAlchemy models + Alembic migrations
 │   └── main.py
 ├── web/              # Vue 3 chat UI (optional)
 ├── examples/         # Sample knowledge bases
-├── config.yaml       # All model/retrieval config here
+├── config.yaml       # All model/retrieval/cognee config here
 └── docker-compose.yml
 ```
 

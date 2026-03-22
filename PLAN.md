@@ -1,6 +1,6 @@
 # Anveesa Aness — Project Plan & Architecture
 
-> **RAG-based chatbot framework for knowledge bases built from Markdown sources**
+> **Agentic RAG framework — Markdown knowledge bases + Cognee graph memory layer**
 
 ---
 
@@ -8,11 +8,17 @@
 
 **Anveesa Aness** is an open-source boilerplate/framework that turns Markdown files (API docs, rulebooks, internal wikis, etc.) into a queryable chatbot. It ingests `.md` files, chunks and embeds them into a PostgreSQL vector store (pgvector), and serves a chat API that retrieves relevant context before generating answers via a configurable LLM.
 
+What makes it **agentic RAG** (not plain RAG) is the **Cognee graph memory layer**:
+- Conversation history is managed as a knowledge graph — not a raw message stack — so context stays token-efficient as conversations grow
+- Entity relationships extracted from the KB enable cross-document reasoning that vector similarity alone cannot do
+- Each user session has isolated graph memory that persists across turns and auto-summarizes
+
 The framework is designed to be:
 - **Drop-in ready** — point it at a folder of `.md` files and get a chat API in minutes
 - **Model-agnostic** — swap embedding and generation models via config
-- **Cost-efficient** — routes simple queries to lightweight free models, complex ones to powerful models
+- **Cost-efficient** — routes simple queries to lightweight free models, complex ones to powerful models; Cognee reduces token usage by only injecting relevant graph subsets
 - **Self-hosted** — no data leaves your infrastructure unless you choose a cloud LLM
+- **Agentic** — Cognee's `GRAPH_COMPLETION` mode enables multi-hop reasoning across document entities
 
 ---
 
@@ -35,6 +41,7 @@ Teams with large Markdown-based knowledge bases (API docs, internal rules, SOPs)
 | Web framework | FastAPI | Async, fast, auto-generates OpenAPI docs |
 | Vector store | PostgreSQL + pgvector | Familiar, battle-tested, no extra infra (vs. Pinecone/Weaviate/Qdrant) |
 | ORM | SQLAlchemy 2 (async) + asyncpg | Async-native, works well with pgvector |
+| **Graph memory** | **Cognee** | **Entity extraction + knowledge graph + session memory — turns plain RAG into agentic RAG** |
 | LLM interface | LiteLLM | Single unified API for 100+ LLMs — swap models without code changes |
 | Embedding interface | Configurable (see model section) | Provider-agnostic via adapter pattern |
 | MD processing | `mistune` + custom chunker | Markdown-aware parsing, preserves heading hierarchy |
@@ -136,12 +143,70 @@ This routing alone can reduce LLM costs by **60–80%** since most knowledge-bas
 
 ## 5. Core Components
 
+### 5.0 Cognee Memory Layer (Agentic RAG Foundation)
+
+Cognee sits **between retrieval and generation** as a graph-powered memory system. It adds two capabilities plain RAG lacks:
+
+**A. Knowledge Graph (permanent memory)**
+
+When a KB is ingested, chunks are also processed by Cognee's `cognify()` pipeline:
+- Extracts named entities (API endpoints, concepts, rules, people, services)
+- Detects relationships between entities across documents (subject → relation → object triplets)
+- Stores a queryable graph (Kuzu, or Neo4j at scale) alongside the pgvector index
+
+At query time, Cognee's `GRAPH_COMPLETION` mode:
+1. Runs vector search to find candidate entities
+2. Traverses the graph to expand context via relationships
+3. Returns a subgraph of relevant entities — not raw chunks
+
+This enables **multi-hop reasoning**: e.g., "What services depend on the auth module?" can traverse graph edges that vector similarity would miss.
+
+**B. Session Memory (short-term conversation memory)**
+
+Each conversation gets a `session_id`. Cognee tracks Q&A history per session automatically:
+- Last 10 turns are injected as structured context — not as raw message strings
+- As history grows, Cognee summarizes instead of appending — token count stays bounded
+- Sessions are isolated per user/conversation, no cross-contamination
+
+**Two-layer memory architecture:**
+
+```
+┌──────────────────────────────────────────────┐
+│  Session Memory (short-term)                 │
+│  → Cognee session per conversation_id        │
+│  → Last N turns, auto-summarized             │
+├──────────────────────────────────────────────┤
+│  KB Memory (permanent)                       │
+│  → pgvector: raw chunk similarity search     │
+│  → Cognee graph: entity + relationship graph │
+│    built from same chunks after ingestion    │
+└──────────────────────────────────────────────┘
+```
+
+**Cognee API used:**
+
+| API | When | Purpose |
+|---|---|---|
+| `cognee.add(chunks, dataset_name=kb_id)` | After ingestion | Feed chunks to Cognee |
+| `cognee.cognify()` | After add() | Extract entities + build graph |
+| `cognee.search(query, session_id, GRAPH_COMPLETION)` | At chat time | Graph-aware retrieval + session context |
+| `cognee.prune_data()` | KB deletion | Remove graph data for that KB |
+
+**Cognee default storage (zero extra infra needed):**
+- Graph: Kuzu (file-based, embedded)
+- Vector: LanceDB (file-based, embedded)
+- Metadata: SQLite (file-based, embedded)
+- Scales to Neo4j + PostgreSQL via config when needed
+
+---
+
 ### 5.1 Ingestion Pipeline
 
-Responsible for converting `.md` files into searchable vector chunks.
+Responsible for converting `.md` files into searchable vector chunks AND a queryable knowledge graph.
 
 ```
 MD files → Parser → Semantic Chunker → Embedding Model → pgvector
+                                     ↘ Cognee.add() → Cognee.cognify() → graph (Kuzu)
 ```
 
 **Markdown Parser**
@@ -173,12 +238,22 @@ MD files → Parser → Semantic Chunker → Embedding Model → pgvector
 
 ```
 User query → Embed query → pgvector similarity search → Re-rank → Context assembly
+                        ↘ Cognee.search(GRAPH_COMPLETION, session_id) → graph context + session history
+                                                                       ↗
+                                          Merge: vector chunks + graph context
 ```
 
-**Similarity Search**
+**Similarity Search (pgvector)**
 - Cosine similarity search on pgvector (IVFFlat index for large collections)
 - Top-K: 5 chunks by default (configurable)
 - Minimum similarity threshold: 0.65 (below = "not found in knowledge base")
+
+**Graph Search (Cognee)**
+- Runs in parallel with pgvector search
+- `GRAPH_COMPLETION` mode: vector hint → graph traversal → entity subgraph
+- Returns entities and relationships relevant to the query
+- Injects session history (last N turns, token-bounded via Cognee summarization)
+- Only used for Tier 2+ queries (Tier 1 uses pgvector only — latency priority)
 
 **Re-ranking (optional)**
 - Cross-encoder re-ranker (`ms-marco-MiniLM-L-6-v2`) scores retrieved chunks for relevance
@@ -186,6 +261,7 @@ User query → Embed query → pgvector similarity search → Re-rank → Contex
 - Only runs on Tier 2 and 3 queries (not worth the latency for simple lookups)
 
 **Context Assembly**
+- Merges pgvector chunks + Cognee graph context
 - Deduplicates overlapping chunks
 - Orders by section path to preserve document flow
 - Injects metadata as XML-style tags for LLM context:
@@ -193,6 +269,12 @@ User query → Embed query → pgvector similarity search → Re-rank → Contex
 <source file="api/auth.md" section="OAuth2 > Token Refresh">
 ...chunk content...
 </source>
+<graph_context>
+...entity relationships from Cognee...
+</graph_context>
+<session_history>
+...summarized prior turns from Cognee session...
+</session_history>
 ```
 
 ---
@@ -305,6 +387,19 @@ database:
 redis:
   url: redis://localhost:6379
 
+cognee:
+  # Graph memory layer — manages conversation history + entity graph
+  enabled: true
+  graph_store: kuzu                # kuzu (embedded, default) | neo4j (scale)
+  vector_store: lancedb            # lancedb (embedded, default) | qdrant | pgvector
+  metadata_store: sqlite           # sqlite (embedded, default) | postgres
+  graph_data_path: ./.cognee_data  # local path for embedded stores
+  search_mode: GRAPH_COMPLETION    # GRAPH_COMPLETION | RAG_COMPLETION | CHUNKS
+  session_history_limit: 10        # max Q&A turns to include in context
+  # For Tier 1 queries only pgvector is used (latency priority)
+  # Cognee graph search runs on Tier 2+ queries only
+  use_graph_for_tier: 2            # min tier to activate Cognee graph context
+
 router:
   simple_token_threshold: 15
   complex_token_threshold: 50
@@ -321,24 +416,28 @@ anveesa-aness/
 ├── aness/                        # Core Python package
 │   ├── api/                      # FastAPI routers
 │   │   ├── kb.py                 # Knowledge base CRUD
-│   │   ├── chat.py               # Chat endpoints
+│   │   ├── chat.py               # Chat endpoints (uses Cognee session)
 │   │   └── admin.py              # Config & health
 │   ├── ingestion/                # Ingestion pipeline
 │   │   ├── parser.py             # Markdown parser
 │   │   ├── chunker.py            # Semantic chunker
-│   │   └── worker.py             # ARQ background worker
+│   │   └── worker.py             # ARQ background worker (calls cognee.add + cognify)
 │   ├── retrieval/                # Retrieval pipeline
 │   │   ├── embedder.py           # Embedding adapter (provider-agnostic)
 │   │   ├── search.py             # pgvector similarity search
 │   │   └── reranker.py           # Cross-encoder re-ranker
+│   ├── memory/                   # Cognee graph memory layer  ← NEW
+│   │   ├── __init__.py
+│   │   ├── cognee_client.py      # Cognee init, config, KB namespace adapter
+│   │   └── session_manager.py   # Session CRUD — create, get history, clear
 │   ├── generation/               # Generation pipeline
 │   │   ├── router.py             # Query complexity router
-│   │   ├── prompt.py             # Prompt builder
+│   │   ├── prompt.py             # Prompt builder (merges pgvector + Cognee context)
 │   │   └── llm.py                # LiteLLM wrapper
 │   ├── db/                       # Database
 │   │   ├── models.py             # SQLAlchemy models
 │   │   └── migrations/           # Alembic migrations
-│   ├── config.py                 # Pydantic settings
+│   ├── config.py                 # Pydantic settings (incl. CogneeConfig)
 │   └── main.py                   # FastAPI app entry
 ├── web/                          # Optional Vue 3 chat UI
 │   ├── src/
@@ -472,27 +571,31 @@ volumes:
 ## 11. Roadmap
 
 ### v0.1 — Core (MVP)
-- [ ] Markdown ingestion pipeline (parse → chunk → embed → store)
+- [ ] Markdown ingestion pipeline (parse → chunk → embed → store in pgvector)
+- [ ] Cognee memory layer setup (`memory/cognee_client.py`, `memory/session_manager.py`)
+- [ ] Cognee graph build after ingestion (`cognee.add()` + `cognee.cognify()`)
 - [ ] pgvector similarity search
-- [ ] Basic chat API (no conversation history)
-- [ ] Config system (YAML + env)
+- [ ] Basic chat API with Cognee session memory (conversation history from day 1)
+- [ ] Config system (YAML + env, includes `cognee:` section)
 - [ ] Docker Compose setup
 
 ### v0.2 — Quality
-- [ ] Conversation history & context window management
+- [ ] Cognee `GRAPH_COMPLETION` search for Tier 2+ queries
+- [ ] Merged context: pgvector chunks + Cognee graph context
 - [ ] Cross-encoder re-ranking
 - [ ] Query complexity router (tier 1/2/3)
-- [ ] Source citations in responses
-- [ ] Incremental re-ingestion (hash-based)
+- [ ] Source citations in responses (from both pgvector metadata and Cognee entities)
+- [ ] Incremental re-ingestion (hash-based) + incremental Cognee graph update
 
 ### v0.3 — Management
-- [ ] Multi-KB support
+- [ ] Multi-KB support (Cognee namespace isolation per KB)
 - [ ] Ingestion job tracking API
-- [ ] Admin config API (hot-swap models)
+- [ ] Admin config API (hot-swap models, toggle Cognee modes)
 - [ ] Basic Vue 3 chat UI
 
 ### v0.4 — Advanced
-- [ ] Hybrid search (BM25 + vector)
+- [ ] Hybrid search (BM25 + vector + graph — triple hybrid)
+- [ ] Cognee `memify()` — background graph optimization, remove stale nodes
 - [ ] Query rewriting (HyDE — hypothetical document embeddings)
 - [ ] Structured output mode (returns JSON from docs)
 - [ ] Webhook on new ingestion
@@ -500,5 +603,6 @@ volumes:
 ### v1.0 — Production
 - [ ] Auth (API keys)
 - [ ] Rate limiting
-- [ ] Usage metrics & cost tracking
+- [ ] Usage metrics & cost tracking (incl. Cognee token savings vs. plain RAG)
 - [ ] Full documentation & examples
+- [ ] Optional: swap Cognee embedded stores → Neo4j + Qdrant for large-scale

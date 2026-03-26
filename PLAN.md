@@ -35,21 +35,43 @@ Teams with large Markdown-based knowledge bases (API docs, internal rules, SOPs)
 
 ## 3. Tech Stack
 
+Arsitektur hybrid: **Go** sebagai primary service, **Python** sebagai AI computation service. Go call Python via gRPC untuk operasi AI; ingestion tetap async via Redis Queue.
+
+### Go Service (primary)
+
 | Layer | Technology | Reason |
 |---|---|---|
-| Language | Python 3.12+ | Best AI/ML ecosystem; LangChain, transformers, pgvector clients all Python-native |
-| Web framework | FastAPI | Async, fast, auto-generates OpenAPI docs |
-| Vector store | PostgreSQL + pgvector | Familiar, battle-tested, no extra infra (vs. Pinecone/Weaviate/Qdrant) |
-| ORM | SQLAlchemy 2 (async) + asyncpg | Async-native, works well with pgvector |
-| **Graph memory** | **Cognee** | **Entity extraction + knowledge graph + session memory — turns plain RAG into agentic RAG** |
-| LLM interface | LiteLLM | Single unified API for 100+ LLMs — swap models without code changes |
-| Embedding interface | Configurable (see model section) | Provider-agnostic via adapter pattern |
-| MD processing | `mistune` + custom chunker | Markdown-aware parsing, preserves heading hierarchy |
-| Background jobs | ARQ (async Redis Queue) | Lightweight async job queue for ingestion tasks |
-| Cache | Redis | Caches frequent query embeddings and responses |
-| Config | Pydantic Settings + YAML | Type-safe config, supports env var overrides |
-| Containerization | Docker + Docker Compose | Single `docker compose up` to run everything |
-| Optional UI | Vue 3 (Vite) | Consistent with Anveesa brand; simple chat interface |
+| Language | Go 1.22+ | High performance, low latency, excellent concurrency |
+| Web framework | Gin | Fast HTTP router, minimal overhead |
+| gRPC client | google.golang.org/grpc | Panggil Python AI service — binary protocol, ~2–5ms overhead |
+| DB queries | sqlc + pgx | Type-safe SQL codegen, async PostgreSQL |
+| Migration | golang-migrate | Primary DB migrations — single source of truth |
+| Cache | go-redis | Redis cache & publish ingestion jobs ke queue |
+| Config | Viper | YAML + env var config |
+
+### Python Service (AI computation)
+
+| Layer | Technology | Reason |
+|---|---|---|
+| Language | Python 3.12+ | Best AI/ML ecosystem |
+| gRPC server | grpcio + grpcio-tools | Serve AI endpoints (port 50051) |
+| **Graph memory** | **Cognee** | **Entity extraction + knowledge graph + session memory — agentic RAG** |
+| LLM interface | LiteLLM | Single unified API for 100+ LLMs |
+| Embedding | LiteLLM / Ollama | Provider-agnostic embedding |
+| Re-ranking | sentence-transformers | Cross-encoder rerank |
+| Background jobs | ARQ (async Redis Queue) | Ingestion worker — consume jobs dari Redis |
+| DB access | SQLAlchemy 2 (async) + asyncpg | Baca/tulis pgvector langsung dari Python |
+| MD processing | `mistune` + custom chunker | Markdown-aware parsing |
+
+### Shared Infrastructure
+
+| Layer | Technology | Reason |
+|---|---|---|
+| Vector store | PostgreSQL + pgvector | Familiar, battle-tested, no extra infra |
+| Cache + Queue | Redis | Cache (Go) + ingestion queue (Go publish, Python consume) |
+| gRPC contract | Protocol Buffers (`proto/`) | Shared contracts, compile ke Go & Python |
+| Containerization | Docker + Docker Compose | Single `docker compose up` |
+| Optional UI | Vue 3 (Vite) | Simple chat interface |
 
 ---
 
@@ -413,32 +435,51 @@ router:
 
 ```
 anveesa-aness/
-├── aness/                        # Core Python package
-│   ├── api/                      # FastAPI routers
-│   │   ├── kb.py                 # Knowledge base CRUD
-│   │   ├── chat.py               # Chat endpoints (uses Cognee session)
-│   │   └── admin.py              # Config & health
-│   ├── ingestion/                # Ingestion pipeline
-│   │   ├── parser.py             # Markdown parser
-│   │   ├── chunker.py            # Semantic chunker
-│   │   └── worker.py             # ARQ background worker (calls cognee.add + cognify)
-│   ├── retrieval/                # Retrieval pipeline
-│   │   ├── embedder.py           # Embedding adapter (provider-agnostic)
-│   │   ├── search.py             # pgvector similarity search
-│   │   └── reranker.py           # Cross-encoder re-ranker
-│   ├── memory/                   # Cognee graph memory layer  ← NEW
-│   │   ├── __init__.py
-│   │   ├── cognee_client.py      # Cognee init, config, KB namespace adapter
-│   │   └── session_manager.py   # Session CRUD — create, get history, clear
-│   ├── generation/               # Generation pipeline
-│   │   ├── router.py             # Query complexity router
-│   │   ├── prompt.py             # Prompt builder (merges pgvector + Cognee context)
-│   │   └── llm.py                # LiteLLM wrapper
-│   ├── db/                       # Database
-│   │   ├── models.py             # SQLAlchemy models
-│   │   └── migrations/           # Alembic migrations
-│   ├── config.py                 # Pydantic settings (incl. CogneeConfig)
-│   └── main.py                   # FastAPI app entry
+├── proto/                        # Shared gRPC contracts (compile ke Go & Python)
+│   └── ai_service.proto          # Embed, Rerank, CogneeSearch, Generate, SaveSession RPCs
+│
+├── go/                           # Go primary service
+│   ├── cmd/
+│   │   └── api/
+│   │       └── main.go
+│   ├── internal/
+│   │   ├── api/                  # Gin HTTP handlers
+│   │   │   ├── kb.go             # Knowledge base CRUD
+│   │   │   ├── chat.go           # Chat endpoints
+│   │   │   └── admin.go          # Config & health
+│   │   ├── db/                   # sqlc generated queries + pgx pool
+│   │   │   ├── queries/          # SQL query files (sqlc input)
+│   │   │   └── migrations/       # golang-migrate SQL files ← primary migrations
+│   │   ├── ai/                   # gRPC client wrapper
+│   │   │   └── client.go         # Panggil Python AI service
+│   │   ├── cache/                # Redis client (go-redis)
+│   │   ├── queue/                # Publish ingestion jobs ke Redis
+│   │   └── config/               # Viper config loader
+│   ├── gen/                      # Generated gRPC Go stubs (dari proto/)
+│   ├── config.yaml
+│   └── go.mod
+│
+├── python/                       # Python AI service
+│   ├── core/                     # Shared code antara gRPC server & ARQ worker
+│   │   ├── embedder.py           # Embedding adapter (LiteLLM/Ollama)
+│   │   ├── reranker.py           # Cross-encoder reranker
+│   │   ├── llm.py                # LiteLLM wrapper
+│   │   └── memory/               # Cognee layer
+│   │       ├── cognee_client.py  # Cognee init, config, KB namespace adapter
+│   │       └── session_manager.py # Session CRUD — create, get history, clear
+│   ├── ai_service/               # gRPC server (port 50051)
+│   │   ├── server.py             # gRPC servicer implementation
+│   │   └── gen/                  # Generated gRPC Python stubs (dari proto/)
+│   ├── worker/                   # ARQ ingestion worker
+│   │   ├── worker.py             # ARQ entry point
+│   │   └── tasks/
+│   │       ├── parser.py         # Markdown parser
+│   │       ├── chunker.py        # Semantic chunker (512 tok, 64 overlap)
+│   │       └── ingest.py         # Orchestrate: parse→chunk→embed→pgvector→cognee
+│   ├── db/                       # SQLAlchemy models (baca/tulis pgvector langsung)
+│   │   └── models.py
+│   └── pyproject.toml
+│
 ├── web/                          # Optional Vue 3 chat UI
 │   ├── src/
 │   │   ├── App.vue
@@ -454,9 +495,8 @@ anveesa-aness/
 │   ├── api-docs/                 # Example: API documentation KB
 │   └── rulebook/                 # Example: Rule/policy KB
 ├── docker-compose.yml
-├── Dockerfile
-├── config.yaml                   # Default config
-├── pyproject.toml
+├── Dockerfile.go                 # Go API image
+├── Dockerfile.python             # Python AI service + worker image (same image, beda entrypoint)
 └── README.md
 ```
 
@@ -532,17 +572,36 @@ CREATE TABLE messages (
 ```yaml
 # docker-compose.yml
 services:
-  api:
-    build: .
+  go-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.go
     ports: ["8000:8000"]
+    environment:
+      - DATABASE_URL=postgresql://aness:aness@db:5432/aness
+      - REDIS_URL=redis://redis:6379
+      - AI_SERVICE_ADDR=python-ai:50051
+    depends_on: [db, redis, python-ai]
+
+  python-ai:                       # gRPC AI service
+    build:
+      context: .
+      dockerfile: Dockerfile.python
+    command: python -m ai_service.server
+    ports: ["50051:50051"]
     environment:
       - DATABASE_URL=postgresql+asyncpg://aness:aness@db:5432/aness
       - REDIS_URL=redis://redis:6379
     depends_on: [db, redis]
 
-  worker:
-    build: .
-    command: python -m aness.ingestion.worker
+  python-worker:                   # ARQ ingestion worker
+    build:
+      context: .
+      dockerfile: Dockerfile.python
+    command: python -m worker.worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aness:aness@db:5432/aness
+      - REDIS_URL=redis://redis:6379
     depends_on: [db, redis]
 
   db:
@@ -564,6 +623,7 @@ services:
 volumes:
   pgdata:
   ollama-data:
+  cognee-data:                     # Kuzu + LanceDB + SQLite (Cognee embedded stores)
 ```
 
 ---
@@ -571,38 +631,44 @@ volumes:
 ## 11. Roadmap
 
 ### v0.1 — Core (MVP)
-- [ ] Markdown ingestion pipeline (parse → chunk → embed → store in pgvector)
-- [ ] Cognee memory layer setup (`memory/cognee_client.py`, `memory/session_manager.py`)
-- [ ] Cognee graph build after ingestion (`cognee.add()` + `cognee.cognify()`)
-- [ ] pgvector similarity search
-- [ ] Basic chat API with Cognee session memory (conversation history from day 1)
-- [ ] Config system (YAML + env, includes `cognee:` section)
-- [ ] Docker Compose setup
+- [ ] Proto contract: `ai_service.proto` (Embed, Rerank, CogneeSearch, Generate, SaveSession)
+- [ ] Python gRPC server (`python/ai_service/server.py`) — Embed + Generate endpoints
+- [ ] Python ARQ worker: Markdown ingestion pipeline (parse → chunk → embed → pgvector → cognee)
+- [ ] Cognee memory layer setup (`python/core/memory/`)
+- [ ] Go API server (Gin): KB CRUD + Chat endpoints
+- [ ] Go DB layer: sqlc + golang-migrate (primary migrations)
+- [ ] Go gRPC client: panggil Python AI service
+- [ ] Go: publish ingestion jobs ke Redis queue
+- [ ] Basic chat flow: Go → gRPC Embed → pgvector search → gRPC Generate → response
+- [ ] Config system (Go: Viper YAML, Python: env vars)
+- [ ] Docker Compose: go-api + python-ai + python-worker + db + redis
 
 ### v0.2 — Quality
-- [ ] Cognee `GRAPH_COMPLETION` search for Tier 2+ queries
-- [ ] Merged context: pgvector chunks + Cognee graph context
-- [ ] Cross-encoder re-ranking
-- [ ] Query complexity router (tier 1/2/3)
-- [ ] Source citations in responses (from both pgvector metadata and Cognee entities)
+- [ ] gRPC Rerank endpoint + Cross-encoder re-ranking (Tier 2+)
+- [ ] gRPC CogneeSearch: `GRAPH_COMPLETION` mode (graph context + session history)
+- [ ] gRPC SaveSession: simpan Q&A ke Cognee session setelah response
+- [ ] Go: query complexity router (Tier 1/2/3) — logic di Go
+- [ ] Go: parallel gRPC calls (Rerank + CogneeSearch dijalankan bersamaan)
+- [ ] Merged context: pgvector chunks + Cognee graph context + session history
+- [ ] Source citations dalam response
 - [ ] Incremental re-ingestion (hash-based) + incremental Cognee graph update
 
 ### v0.3 — Management
 - [ ] Multi-KB support (Cognee namespace isolation per KB)
-- [ ] Ingestion job tracking API
-- [ ] Admin config API (hot-swap models, toggle Cognee modes)
+- [ ] Ingestion job tracking API (Go: status endpoint)
+- [ ] Admin config API (hot-swap models via Go API)
 - [ ] Basic Vue 3 chat UI
 
 ### v0.4 — Advanced
 - [ ] Hybrid search (BM25 + vector + graph — triple hybrid)
-- [ ] Cognee `memify()` — background graph optimization, remove stale nodes
+- [ ] Cognee `memify()` — background graph optimization
 - [ ] Query rewriting (HyDE — hypothetical document embeddings)
 - [ ] Structured output mode (returns JSON from docs)
-- [ ] Webhook on new ingestion
+- [ ] Webhook on ingestion complete
 
 ### v1.0 — Production
-- [ ] Auth (API keys)
-- [ ] Rate limiting
-- [ ] Usage metrics & cost tracking (incl. Cognee token savings vs. plain RAG)
+- [ ] Auth (API keys — Go middleware)
+- [ ] Rate limiting (Go)
+- [ ] Usage metrics & cost tracking
 - [ ] Full documentation & examples
 - [ ] Optional: swap Cognee embedded stores → Neo4j + Qdrant for large-scale

@@ -57,7 +57,7 @@ Arsitektur hybrid: **Go** sebagai primary service, **Python** sebagai AI computa
 | gRPC server | grpcio + grpcio-tools | Serve AI endpoints (port 50051) |
 | **Graph memory** | **Cognee** | **Entity extraction + knowledge graph + session memory — agentic RAG** |
 | LLM interface | LiteLLM | Single unified API for 100+ LLMs |
-| Embedding | LiteLLM / Ollama | Provider-agnostic embedding |
+| Embedding | LiteLLM | Provider-agnostic embedding (Google / OpenAI / OpenRouter) |
 | Re-ranking | sentence-transformers | Cross-encoder rerank |
 | Background jobs | ARQ (async Redis Queue) | Ingestion worker — consume jobs dari Redis |
 | DB access | SQLAlchemy 2 (async) + asyncpg | Baca/tulis pgvector langsung dari Python |
@@ -79,19 +79,17 @@ Arsitektur hybrid: **Go** sebagai primary service, **Python** sebagai AI computa
 
 ### 4.1 Embedding Models
 
-The embedding model converts text chunks and queries into vectors. Run **once at ingestion** and **once per query** — choose based on your hosting preference.
+The embedding model converts text chunks and queries into vectors. Run **once at ingestion** and **once per query**. Semua provider harus cloud-based — tidak ada local model.
 
 | Model | Provider | Dimensions | Cost | Recommended For |
 |---|---|---|---|---|
-| `nomic-embed-text` | Ollama (local) | 768 | **Free** | Self-hosted setups, privacy-first |
-| `text-embedding-3-small` | OpenAI | 1536 | $0.02/1M tokens | Cloud setups, best quality/cost |
-| `text-embedding-004` | Google Gemini | 768 | Free (generous tier) | Budget cloud setups |
-| `all-MiniLM-L6-v2` | HuggingFace (local) | 384 | **Free** | Minimal resource environments |
+| `text-embedding-004` | Google AI Studio | 768 | Free (generous tier) | **Default — best free option** |
+| `text-embedding-3-small` | OpenAI | 1536 | $0.02/1M tokens | Highest quality, worth paying |
+| `text-embedding-3-small` | OpenRouter | 1536 | ~$0.02/1M tokens | Single API key untuk semua provider |
 
-**Default recommendation: `nomic-embed-text` via Ollama**
-- Free, runs locally, 768-dim vectors are a good balance of quality and storage size
-- Outperforms OpenAI `ada-002` on many benchmarks at zero cost
-- Fallback: `text-embedding-3-small` if using cloud LLMs anyway
+**Default: `text-embedding-004` via Google AI Studio**
+- Free tier yang sangat generous, 768-dim cukup untuk kualitas retrieval yang baik
+- Fallback: `text-embedding-3-small` via OpenAI atau OpenRouter
 
 ---
 
@@ -106,12 +104,11 @@ Anveesa Aness uses a **query complexity router** to automatically select the rig
 
 | Model | Provider | Cost | Context Window |
 |---|---|---|---|
-| `gemma-3-4b` | Ollama (local) | **Free** | 128k |
-| `gemma-3-12b` | Google AI Studio | Free tier | 128k |
-| `gemini-2.0-flash` | Google | Free tier / very cheap | 1M |
-| `gpt-4o-mini` | OpenAI | $0.15/1M input | 128k |
+| `gemini-2.0-flash` | Google AI Studio | Free tier | 1M |
+| `gemini-2.0-flash` | OpenRouter | ~$0.10/1M input | 1M |
+| `gpt-4o-mini` | OpenAI / OpenRouter | $0.15/1M input | 128k |
 
-**Default Tier 1: `gemma-3-12b` via Google AI Studio (free) or `gemma-3-4b` via Ollama (local)**
+**Default Tier 1: `gemini-2.0-flash` via Google AI Studio (free tier)**
 
 ---
 
@@ -120,10 +117,9 @@ Anveesa Aness uses a **query complexity router** to automatically select the rig
 
 | Model | Provider | Cost | Context Window |
 |---|---|---|---|
-| `gemini-2.0-flash` | Google | ~$0.10/1M input | 1M |
-| `claude-haiku-4-5` | Anthropic | $0.80/1M input | 200k |
-| `gpt-4o-mini` | OpenAI | $0.15/1M input | 128k |
-| `gemma-3-27b` | Ollama (local) | **Free** | 128k |
+| `gemini-2.0-flash` | Google / OpenRouter | ~$0.10/1M input | 1M |
+| `claude-haiku-4-5` | Anthropic / OpenRouter | $0.80/1M input | 200k |
+| `gpt-4o-mini` | OpenAI / OpenRouter | $0.15/1M input | 128k |
 
 **Default Tier 2: `gemini-2.0-flash` (best free-tier ceiling) or `claude-haiku-4-5` (best quality/cost)**
 
@@ -134,9 +130,9 @@ Anveesa Aness uses a **query complexity router** to automatically select the rig
 
 | Model | Provider | Cost | Context Window |
 |---|---|---|---|
-| `claude-sonnet-4-6` | Anthropic | $3/1M input | 200k |
-| `gpt-4o` | OpenAI | $2.50/1M input | 128k |
-| `gemini-2.5-pro` | Google | $1.25/1M input | 1M |
+| `claude-sonnet-4-6` | Anthropic / OpenRouter | $3/1M input | 200k |
+| `gpt-4o` | OpenAI / OpenRouter | $2.50/1M input | 128k |
+| `gemini-2.5-pro` | Google / OpenRouter | $1.25/1M input | 1M |
 
 **Default Tier 3: `claude-sonnet-4-6` — best reasoning quality for complex doc synthesis**
 
@@ -376,23 +372,37 @@ All model choices are driven by a single `config.yaml`, overridable via env vars
 
 ```yaml
 embedding:
-  provider: ollama               # ollama | openai | google | huggingface
-  model: nomic-embed-text
-  base_url: http://localhost:11434
+  provider: google               # google | openai | openrouter
+  model: text-embedding-004      # google default; openai: text-embedding-3-small
+  # api_key: set via env var GOOGLE_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY
 
 generation:
+  # Semua tier wajib pakai cloud provider — tidak ada local model
+  # Untuk single API key semua model: set provider: openrouter
   tier1:
-    provider: ollama             # Free local default
-    model: gemma3:12b
+    provider: google             # Free tier via Google AI Studio
+    model: gemini/gemini-2.0-flash
     max_tokens: 1024
   tier2:
-    provider: google
+    provider: google             # Atau: openrouter, anthropic
     model: gemini/gemini-2.0-flash
     max_tokens: 2048
   tier3:
-    provider: anthropic
+    provider: anthropic          # Atau: openrouter dengan model yang sama
     model: claude-sonnet-4-6
     max_tokens: 4096
+
+# OpenRouter alternative (satu API key untuk semua model):
+# generation:
+#   tier1:
+#     provider: openrouter
+#     model: openrouter/google/gemini-2.0-flash
+#   tier2:
+#     provider: openrouter
+#     model: openrouter/anthropic/claude-haiku-4-5
+#   tier3:
+#     provider: openrouter
+#     model: openrouter/anthropic/claude-sonnet-4-6
 
 retrieval:
   top_k: 5
@@ -461,7 +471,7 @@ anveesa-aness/
 │
 ├── python/                       # Python AI service
 │   ├── core/                     # Shared code antara gRPC server & ARQ worker
-│   │   ├── embedder.py           # Embedding adapter (LiteLLM/Ollama)
+│   │   ├── embedder.py           # Embedding adapter (LiteLLM — Google/OpenAI/OpenRouter)
 │   │   ├── reranker.py           # Cross-encoder reranker
 │   │   ├── llm.py                # LiteLLM wrapper
 │   │   └── memory/               # Cognee layer
@@ -615,14 +625,8 @@ services:
   redis:
     image: redis:7-alpine
 
-  ollama:                          # Optional: local LLM/embedding
-    image: ollama/ollama
-    volumes: [ollama-data:/root/.ollama]
-    ports: ["11434:11434"]
-
 volumes:
   pgdata:
-  ollama-data:
   cognee-data:                     # Kuzu + LanceDB + SQLite (Cognee embedded stores)
 ```
 

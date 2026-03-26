@@ -1,0 +1,64 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aness:aness@db:5432/aness
+      - REDIS_URL=redis://redis:6379
+      - COGNEE__GRAPH_DATA_PATH=/app/.cognee_data
+    volumes:
+      - cognee_data:/app/.cognee_data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: python -m arq aness.ingestion.worker.WorkerSettings
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aness:aness@db:5432/aness
+      - REDIS_URL=redis://redis:6379
+      - COGNEE__GRAPH_DATA_PATH=/app/.cognee_data
+    volumes:
+      - cognee_data:/app/.cognee_data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: aness
+      POSTGRES_USER: aness
+      POSTGRES_PASSWORD: aness
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aness -d aness"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  cognee_data:

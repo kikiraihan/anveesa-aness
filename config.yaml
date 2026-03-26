@@ -1,0 +1,52 @@
+embedding:
+  provider: openai               # openai | google | huggingface | ollama
+  model: text-embedding-3-small
+  dimensions: 1536
+  # For Ollama (local): provider: ollama, model: nomic-embed-text, base_url: http://localhost:11434
+  # For Google (free tier): provider: google, model: text-embedding-004, dimensions: 768
+
+generation:
+  tier1:
+    provider: openrouter         # Free/cheap models via OpenRouter
+    model: google/gemma-3-12b-it:free
+    max_tokens: 1024
+  tier2:
+    provider: openrouter         # Balanced models via OpenRouter
+    model: google/gemini-2.0-flash-001
+    max_tokens: 2048
+  tier3:
+    provider: anthropic          # Best quality via Anthropic API directly
+    model: claude-sonnet-4-6
+    max_tokens: 4096
+    # Alternative via OpenRouter: provider: openrouter, model: anthropic/claude-sonnet-4-6
+
+retrieval:
+  top_k: 5
+  min_similarity: 0.65
+  rerank: false                  # Cross-encoder reranking (v0.2)
+
+chunking:
+  max_tokens: 512
+  overlap_tokens: 64
+
+database:
+  url: postgresql+asyncpg://aness:aness@localhost:5432/aness
+
+redis:
+  url: redis://localhost:6379
+
+cognee:
+  enabled: true
+  graph_store: kuzu              # kuzu (embedded, default) | neo4j
+  vector_store: lancedb          # lancedb (embedded, default)
+  metadata_store: sqlite         # sqlite (embedded, default)
+  graph_data_path: ./.cognee_data
+  search_mode: GRAPH_COMPLETION
+  session_history_limit: 10
+  use_graph_for_tier: 2          # min tier to activate Cognee graph context
+
+router:
+  simple_token_threshold: 15
+  complex_token_threshold: 50
+  high_similarity_threshold: 0.88
+  low_similarity_threshold: 0.72

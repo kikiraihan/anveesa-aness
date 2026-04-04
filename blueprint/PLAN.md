@@ -349,7 +349,7 @@ CREATE TABLE messages (
 ### v0.2 — Quality
 - [x] Cognee `GRAPH_COMPLETION` search for Tier 2+ queries
 - [x] Merged context: pgvector chunks + Cognee graph context
-- [ ] Cross-encoder re-ranking (`aness/retrieval/reranker.py` belum dibuat)
+- [x] Cross-encoder re-ranking (`aness/retrieval/reranker.py`)
 - [x] Query complexity router (tier 1/2/3)
 - [x] Source citations in responses
 - [x] Incremental re-ingestion (hash-based)
@@ -357,7 +357,7 @@ CREATE TABLE messages (
 ### v0.3 — Management
 - [x] Multi-KB support (Cognee namespace isolation per KB)
 - [x] Ingestion job tracking API
-- [ ] Admin config API — `PUT /api/config/models` hot-swap belum diimplementasikan
+- [x] Admin config API — `PUT /api/config/models` hot-swap
 - [x] Basic Vue 3 chat UI
 
 ### v0.4 — Advanced

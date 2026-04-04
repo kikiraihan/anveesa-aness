@@ -25,6 +25,7 @@ dependencies = [
     "alembic>=1.13",
     "httpx>=0.27",
     "python-jose[cryptography]>=3.3",
+    "sentence-transformers>=3.0",
 ]
 
 [project.optional-dependencies]

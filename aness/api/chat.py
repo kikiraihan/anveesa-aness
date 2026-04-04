@@ -126,6 +126,14 @@ async def chat(
     # Route to tier
     tier = route_query(body.message, top_similarity, settings.router)
 
+    # Re-rank for tier 2+ if enabled
+    if settings.retrieval.rerank and tier >= 2 and results:
+        try:
+            from aness.retrieval.reranker import rerank
+            results = await rerank(body.message, results)
+        except Exception:
+            pass
+
     # Cognee graph search for tier 2+
     graph_context = ""
     session_history = ""

@@ -31,12 +31,16 @@ def _litellm_model_string(cfg: TierConfig) -> str:
       - anthropic:   "claude-sonnet-4-6"
       - openai:      "gpt-4o-mini"
       - google:      "gemini/gemini-2.0-flash"
+      - groq:        "groq/llama-3.3-70b-versatile"
     """
     if cfg.provider == "openrouter":
-        # LiteLLM expects "openrouter/<model>" for OpenRouter
         if cfg.model.startswith("openrouter/"):
             return cfg.model
         return f"openrouter/{cfg.model}"
+    if cfg.provider == "groq":
+        if cfg.model.startswith("groq/"):
+            return cfg.model
+        return f"groq/{cfg.model}"
     return cfg.model
 
 

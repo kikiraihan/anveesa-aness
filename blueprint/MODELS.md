@@ -4,16 +4,28 @@
 
 ---
 
-## Required API Keys
+## API Keys
 
 | Key | Used For | Where to Get |
 |---|---|---|
-| `OPENAI_API_KEY` | Embedding (default) | platform.openai.com |
-| `OPENROUTER_API_KEY` | Tier 1 + Tier 2 generation | openrouter.ai |
-| `ANTHROPIC_API_KEY` | Tier 3 generation (default) | console.anthropic.com |
-| `GOOGLE_API_KEY` | Embedding (alt) | aistudio.google.com |
+| `GROQ_API_KEY` | All LLM tiers (**testing stack**) | console.groq.com |
+| `OPENAI_API_KEY` | Embedding (production default) | platform.openai.com |
+| `OPENROUTER_API_KEY` | Tier 1 + Tier 2 generation (production) | openrouter.ai |
+| `ANTHROPIC_API_KEY` | Tier 3 generation (production) | console.anthropic.com |
+| `GOOGLE_API_KEY` | Embedding alt (free) | aistudio.google.com |
 
-Set these in your `.env` file. Only the keys for your chosen providers are required.
+Set in `.env`. Only keys for your active providers are required.
+
+### Testing Stack (zero cost — only `GROQ_API_KEY` needed)
+
+| Component | Model | Provider | Cost |
+|---|---|---|---|
+| Embedding | `all-MiniLM-L6-v2` | Local (sentence-transformers) | Free |
+| Tier 1 | `llama-3.1-8b-instant` | Groq | Free tier |
+| Tier 2 | `gemma2-9b-it` | Groq | Free tier |
+| Tier 3 | `llama-3.3-70b-versatile` | Groq | Free tier |
+
+> Note: Testing stack uses 384-dim vectors (`all-MiniLM-L6-v2`). Switching to OpenAI embeddings (1536-dim) in production requires a new Alembic migration to alter the embedding column dimension.
 
 ---
 

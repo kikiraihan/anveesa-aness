@@ -52,7 +52,7 @@ def upgrade() -> None:
         sa.Column("content", sa.Text, nullable=False),
         sa.Column("token_count", sa.Integer),
         sa.Column("content_hash", sa.Text, nullable=False),
-        sa.Column("embedding", Vector(1536)),
+        sa.Column("embedding", Vector(384)),  # 384 for all-MiniLM-L6-v2; update to 1536 when switching to OpenAI embeddings
         sa.Column("chunk_metadata", JSONB),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("NOW()")),
     )

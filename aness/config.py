@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class EmbeddingConfig(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
-    provider: Literal["openai", "google"] = "openai"
+    provider: Literal["openai", "google", "huggingface"] = "openai"
     model: str = "text-embedding-3-small"
     dimensions: int = 1536
 

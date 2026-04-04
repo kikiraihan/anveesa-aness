@@ -1,47 +1,53 @@
 embedding:
-  provider: openai               # openai | google
-  model: text-embedding-3-small
-  dimensions: 1536
-  # For Google (free tier): provider: google, model: text-embedding-004, dimensions: 768
+  provider: huggingface          # huggingface (local, no API key) | openai | google
+  model: all-MiniLM-L6-v2        # 384-dim, free, runs locally via sentence-transformers
+  dimensions: 384
+  # Production alternatives:
+  # provider: openai, model: text-embedding-3-small, dimensions: 1536
+  # provider: google,  model: text-embedding-004,    dimensions: 768
 
 generation:
   tier1:
-    provider: openrouter         # Free/cheap models via OpenRouter
-    model: google/gemma-3-12b-it:free
+    provider: groq                # Free tier via Groq API
+    model: llama-3.1-8b-instant
     max_tokens: 1024
   tier2:
-    provider: openrouter         # Balanced models via OpenRouter
-    model: google/gemini-2.0-flash-001
+    provider: groq
+    model: gemma2-9b-it
     max_tokens: 2048
   tier3:
-    provider: anthropic          # Best quality via Anthropic API directly
-    model: claude-sonnet-4-6
+    provider: groq
+    model: llama-3.3-70b-versatile
     max_tokens: 4096
+  # Production alternatives:
+  # tier1: provider: openrouter, model: google/gemma-3-12b-it:free
+  # tier2: provider: openrouter, model: google/gemini-2.0-flash-001
+  # tier3: provider: anthropic,  model: claude-sonnet-4-6
 
 retrieval:
   top_k: 5
   min_similarity: 0.65
-  rerank: false                  # Cross-encoder reranking (v0.2)
+  rerank: false                  # Set true to enable cross-encoder reranking (Tier 2+)
 
 chunking:
   max_tokens: 512
   overlap_tokens: 64
 
 database:
-  url: postgresql+asyncpg://aness:aness@localhost:5432/aness
+  url: postgresql+asyncpg://aness:aness@db:5432/aness
 
 redis:
-  url: redis://localhost:6379
+  url: redis://redis:6379
 
 cognee:
   enabled: true
-  graph_store: kuzu              # kuzu (embedded, default) | neo4j
-  vector_store: lancedb          # lancedb (embedded, default)
-  metadata_store: sqlite         # sqlite (embedded, default)
+  graph_store: kuzu
+  vector_store: lancedb
+  metadata_store: sqlite
   graph_data_path: ./.cognee_data
   search_mode: GRAPH_COMPLETION
   session_history_limit: 10
-  use_graph_for_tier: 2          # min tier to activate Cognee graph context
+  use_graph_for_tier: 2
 
 router:
   simple_token_threshold: 15

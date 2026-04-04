@@ -59,6 +59,16 @@ services:
       - "6379:6379"
     restart: unless-stopped
 
+  web:
+    build:
+      context: web
+      dockerfile: Dockerfile
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
 volumes:
   pgdata:
   cognee_data:

@@ -40,6 +40,9 @@ dev = [
 [project.scripts]
 aness-worker = "aness.ingestion.worker:main"
 
+[tool.hatch.build.targets.wheel]
+packages = ["aness"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

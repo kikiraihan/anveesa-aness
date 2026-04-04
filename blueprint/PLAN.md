@@ -338,27 +338,27 @@ CREATE TABLE messages (
 ## 10. Roadmap
 
 ### v0.1 — Core (MVP)
-- [ ] Markdown ingestion pipeline (parse → chunk → embed → store in pgvector)
-- [ ] Cognee memory layer setup
-- [ ] Cognee graph build after ingestion
-- [ ] pgvector similarity search
-- [ ] Basic chat API with Cognee session memory
-- [ ] Config system (YAML + env)
-- [ ] Docker Compose setup
+- [x] Markdown ingestion pipeline (parse → chunk → embed → store in pgvector)
+- [x] Cognee memory layer setup
+- [x] Cognee graph build after ingestion
+- [x] pgvector similarity search
+- [x] Basic chat API with Cognee session memory
+- [x] Config system (YAML + env)
+- [x] Docker Compose setup
 
 ### v0.2 — Quality
-- [ ] Cognee `GRAPH_COMPLETION` search for Tier 2+ queries
-- [ ] Merged context: pgvector chunks + Cognee graph context
-- [ ] Cross-encoder re-ranking
-- [ ] Query complexity router (tier 1/2/3)
-- [ ] Source citations in responses
-- [ ] Incremental re-ingestion (hash-based)
+- [x] Cognee `GRAPH_COMPLETION` search for Tier 2+ queries
+- [x] Merged context: pgvector chunks + Cognee graph context
+- [ ] Cross-encoder re-ranking (`aness/retrieval/reranker.py` belum dibuat)
+- [x] Query complexity router (tier 1/2/3)
+- [x] Source citations in responses
+- [x] Incremental re-ingestion (hash-based)
 
 ### v0.3 — Management
-- [ ] Multi-KB support (Cognee namespace isolation per KB)
-- [ ] Ingestion job tracking API
-- [ ] Admin config API (hot-swap models)
-- [ ] Basic Vue 3 chat UI
+- [x] Multi-KB support (Cognee namespace isolation per KB)
+- [x] Ingestion job tracking API
+- [ ] Admin config API — `PUT /api/config/models` hot-swap belum diimplementasikan
+- [x] Basic Vue 3 chat UI
 
 ### v0.4 — Advanced
 - [ ] Hybrid search (BM25 + vector + graph)

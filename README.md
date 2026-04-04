@@ -2,31 +2,44 @@
 
 **Agentic RAG framework** — turn Markdown knowledge bases into a queryable chat API with graph memory.
 
-## Features
+> All LLM and embedding calls are made via cloud API keys. No local model hosting required.
 
-- **Drop-in ready** — point at a folder of `.md` files, get a chat API in minutes
-- **Agentic RAG** — Cognee graph memory layer for cross-document entity reasoning
-- **3-tier LLM routing** — routes simple queries to free models, complex ones to powerful models (60–80% cost savings)
-- **Model-agnostic** — swap embedding and LLM providers via `config.yaml`
-- **Self-hosted** — full Docker Compose setup with Ollama for local LLMs
+## Prerequisites
+
+- Docker + Docker Compose
+- API keys (see below)
+
+## API Keys
+
+| Key | Required For |
+|-----|-------------|
+| `OPENAI_API_KEY` | Embedding (default) |
+| `OPENROUTER_API_KEY` | Tier 1 + Tier 2 generation |
+| `ANTHROPIC_API_KEY` | Tier 3 generation |
+| `GOOGLE_API_KEY` | Embedding (alt, free) |
 
 ## Quickstart
 
-### 1. Start services
+### 1. Configure environment
 
 ```bash
 cp .env.example .env
-# Edit .env with your API keys (or leave defaults for Ollama)
+# Fill in your API keys
+```
+
+### 2. Start services
+
+```bash
 docker compose up -d
 ```
 
-### 2. Run database migrations
+### 3. Run database migrations
 
 ```bash
 docker compose exec api alembic upgrade head
 ```
 
-### 3. Create a knowledge base
+### 4. Create a knowledge base
 
 ```bash
 curl -X POST http://localhost:8000/api/kb \
@@ -35,7 +48,7 @@ curl -X POST http://localhost:8000/api/kb \
 # Returns: {"id": "<kb_id>", ...}
 ```
 
-### 4. Ingest Markdown files
+### 5. Ingest Markdown files
 
 ```bash
 curl -X POST http://localhost:8000/api/kb/<kb_id>/ingest \
@@ -44,14 +57,13 @@ curl -X POST http://localhost:8000/api/kb/<kb_id>/ingest \
 # Returns: {"id": "<job_id>", "status": "pending", ...}
 ```
 
-### 5. Check ingestion status
+### 6. Check ingestion status
 
 ```bash
 curl http://localhost:8000/api/kb/<kb_id>/ingest/<job_id>
-# Returns: {"status": "done", "processed": 2, ...}
 ```
 
-### 6. Chat
+### 7. Chat
 
 ```bash
 curl -X POST http://localhost:8000/api/kb/<kb_id>/chat \
@@ -59,7 +71,7 @@ curl -X POST http://localhost:8000/api/kb/<kb_id>/chat \
   -d '{"message": "How does authentication work?"}'
 ```
 
-### 7. Semantic search (no generation)
+### 8. Semantic search (no generation)
 
 ```bash
 curl -X POST http://localhost:8000/api/kb/<kb_id>/search \
@@ -72,31 +84,19 @@ curl -X POST http://localhost:8000/api/kb/<kb_id>/search \
 All settings live in `config.yaml`. Override any value via environment variables using `__` as a nested delimiter:
 
 ```bash
-EMBEDDING__PROVIDER=openai
-EMBEDDING__MODEL=text-embedding-3-small
-GENERATION__TIER3__MODEL=claude-sonnet-4-6
+EMBEDDING__PROVIDER=google
+EMBEDDING__MODEL=text-embedding-004
+GENERATION__TIER3__MODEL=gpt-4o
 ```
 
-### Embedding Models
-
-| Provider | Model | Cost |
-|----------|-------|------|
-| `ollama` (default) | `nomic-embed-text` | Free (local) |
-| `openai` | `text-embedding-3-small` | $0.02/1M tokens |
-| `google` | `text-embedding-004` | Free tier |
-| `huggingface` | `all-MiniLM-L6-v2` | Free (local) |
-
-### LLM Tiers
-
-| Tier | When | Default Model |
-|------|------|---------------|
-| Tier 1 | Simple lookups (< 15 tokens) | `gemma3:12b` via Ollama |
-| Tier 2 | Moderate reasoning | `gemini-2.0-flash` via Google |
-| Tier 3 | Complex synthesis | `claude-sonnet-4-6` via Anthropic |
+Default model stack:
+- **Embedding**: `text-embedding-3-small` (OpenAI)
+- **Tier 1** (simple queries): `google/gemma-3-12b-it:free` via OpenRouter — free
+- **Tier 2** (moderate): `google/gemini-2.0-flash-001` via OpenRouter
+- **Tier 3** (complex): `claude-sonnet-4-6` via Anthropic
 
 ## API Reference
 
-### Knowledge Bases
 ```
 POST   /api/kb                         Create KB
 GET    /api/kb                         List KBs
@@ -104,37 +104,23 @@ DELETE /api/kb/{kb_id}                 Delete KB
 POST   /api/kb/{kb_id}/ingest          Ingest files
 GET    /api/kb/{kb_id}/ingest/{job_id} Check job status
 GET    /api/kb/{kb_id}/chunks          List chunks
-```
 
-### Chat
-```
 POST   /api/kb/{kb_id}/chat            Send message
 GET    /api/kb/{kb_id}/chat/{conv_id}  Get conversation history
 DELETE /api/kb/{kb_id}/chat/{conv_id}  Clear conversation
 POST   /api/kb/{kb_id}/search          Semantic search
-```
 
-### Admin
-```
 GET    /api/health    Health check
 GET    /api/config    Current config
 ```
 
 Interactive docs: http://localhost:8000/docs
 
-## Project Structure
+## Further Reading
 
-```
-aness/
-├── api/           # FastAPI routers
-├── ingestion/     # Markdown parser, chunker, ARQ worker
-├── retrieval/     # Embedder, pgvector search
-├── memory/        # Cognee graph memory layer
-├── generation/    # Query router, prompt builder, LiteLLM wrapper
-├── db/            # SQLAlchemy models, Alembic migrations
-└── main.py        # FastAPI app entry
-```
+See the [`blueprint/`](blueprint/) folder for detailed documentation:
 
-## Tech Stack
-
-Python 3.12 · FastAPI · PostgreSQL + pgvector · Cognee · LiteLLM · ARQ · Redis · Docker
+- [PLAN.md](blueprint/PLAN.md) — Full architecture & technical plan
+- [ARCHITECTURE.md](blueprint/ARCHITECTURE.md) — System diagrams (Mermaid)
+- [MODELS.md](blueprint/MODELS.md) — Model options, costs, and swapping guide
+- [SUMMARY.md](blueprint/SUMMARY.md) — Project overview & design decisions

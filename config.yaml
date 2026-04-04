@@ -1,8 +1,7 @@
 embedding:
-  provider: openai               # openai | google | huggingface | ollama
+  provider: openai               # openai | google
   model: text-embedding-3-small
   dimensions: 1536
-  # For Ollama (local): provider: ollama, model: nomic-embed-text, base_url: http://localhost:11434
   # For Google (free tier): provider: google, model: text-embedding-004, dimensions: 768
 
 generation:
@@ -18,7 +17,6 @@ generation:
     provider: anthropic          # Best quality via Anthropic API directly
     model: claude-sonnet-4-6
     max_tokens: 4096
-    # Alternative via OpenRouter: provider: openrouter, model: anthropic/claude-sonnet-4-6
 
 retrieval:
   top_k: 5

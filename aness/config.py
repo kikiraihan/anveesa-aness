@@ -11,18 +11,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class EmbeddingConfig(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
-    provider: Literal["ollama", "openai", "google", "huggingface"] = "openai"
+    provider: Literal["openai", "google"] = "openai"
     model: str = "text-embedding-3-small"
-    base_url: str = "http://localhost:11434"
     dimensions: int = 1536
 
 
 class TierConfig(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
-    provider: str = "openrouter"   # openrouter | anthropic | openai | google | ollama
+    provider: str = "openrouter"   # openrouter | anthropic | openai | google
     model: str = "google/gemma-3-12b-it:free"
     max_tokens: int = 1024
-    base_url: str | None = None
 
 
 class GenerationConfig(BaseSettings):

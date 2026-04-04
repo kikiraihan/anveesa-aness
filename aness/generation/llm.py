@@ -27,14 +27,11 @@ def _tier_config(settings: Settings, tier: int) -> TierConfig:
 def _litellm_model_string(cfg: TierConfig) -> str:
     """
     Build the LiteLLM model string per provider:
-      - ollama:      "ollama/gemma3:12b"
       - openrouter:  "openrouter/google/gemma-3-12b-it:free"
       - anthropic:   "claude-sonnet-4-6"
       - openai:      "gpt-4o-mini"
       - google:      "gemini/gemini-2.0-flash"
     """
-    if cfg.provider == "ollama":
-        return f"ollama/{cfg.model}"
     if cfg.provider == "openrouter":
         # LiteLLM expects "openrouter/<model>" for OpenRouter
         if cfg.model.startswith("openrouter/"):
@@ -64,9 +61,6 @@ async def generate(
         ],
         "max_tokens": cfg.max_tokens,
     }
-
-    if cfg.provider == "ollama" and cfg.base_url:
-        kwargs["api_base"] = cfg.base_url
 
     if cfg.provider == "openrouter":
         kwargs["api_base"] = "https://openrouter.ai/api/v1"

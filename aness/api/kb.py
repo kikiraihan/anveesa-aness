@@ -123,10 +123,12 @@ async def trigger_ingest(
     await db.flush()
     await db.refresh(job)
     job_id = str(job.id)
+    # Commit first so the worker can see the job row as soon as it picks up the task
+    await db.commit()
 
     # Enqueue background task
     from aness.ingestion.worker import enqueue_ingest_job
-    await enqueue_ingest_job(kb_id, file_paths)
+    await enqueue_ingest_job(job_id, kb_id, file_paths)
 
     return JobOut.from_orm(job)
 

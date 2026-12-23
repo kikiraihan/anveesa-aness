@@ -138,32 +138,27 @@ async def shutdown(ctx: dict) -> None:
     pass
 
 
+def _redis_settings() -> RedisSettings:
+    settings = get_settings()
+    url = settings.redis_url
+    # Parse redis://host:port
+    url = url.replace("redis://", "")
+    host, _, port_str = url.partition(":")
+    port = int(port_str) if port_str else 6379
+    return RedisSettings(host=host, port=port)
+
+
 class WorkerSettings:
     functions = [ingest_job]
     on_startup = startup
     on_shutdown = shutdown
-
-    @classmethod
-    def redis_settings(cls) -> RedisSettings:
-        settings = get_settings()
-        url = settings.redis_url
-        # Parse redis://host:port
-        url = url.replace("redis://", "")
-        host, _, port_str = url.partition(":")
-        port = int(port_str) if port_str else 6379
-        return RedisSettings(host=host, port=port)
+    # ARQ reads this as a plain attribute, so it must be an instance, not a method
+    redis_settings = _redis_settings()
 
 
-async def enqueue_ingest_job(kb_id: str, file_paths: list[str]) -> str:
-    """Enqueue an ingestion job and return the job_id string."""
-    import uuid as _uuid
-    settings = get_settings()
-    url = settings.redis_url.replace("redis://", "")
-    host, _, port_str = url.partition(":")
-    port = int(port_str) if port_str else 6379
-
-    pool = await create_pool(RedisSettings(host=host, port=port))
-    job_id = str(_uuid.uuid4())
+async def enqueue_ingest_job(job_id: str, kb_id: str, file_paths: list[str]) -> str:
+    """Enqueue an ingestion job for an existing IngestionJob row and return its job_id."""
+    pool = await create_pool(_redis_settings())
     await pool.enqueue_job("ingest_job", job_id, kb_id, file_paths, _job_id=job_id)
     await pool.aclose()
     return job_id
